@@ -33,3 +33,11 @@ export interface Runway {
   lengthM: number;
   occupied?: boolean;
 }
+
+export interface FlightPlan {
+  id: string;
+  origin: string; // ICAO code, for example "LTFM"
+  destination: string; // ICAO code, for example "ORER"
+  aircraftType: string; // for example "A321"
+  requestedLevel: number; // flight level (240 = FL240) or feet (24000); the strips accept both
+}
