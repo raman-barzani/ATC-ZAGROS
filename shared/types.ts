@@ -41,3 +41,17 @@ export interface FlightPlan {
   aircraftType: string; // for example "A321"
   requestedLevel: number; // flight level (240 = FL240) or feet (24000); the strips accept both
 }
+
+export type ClearanceType = 'HEADING' | 'ALTITUDE' | 'SPEED' | 'LANDING' | 'TAKEOFF' | 'GO_AROUND';
+
+export interface ClearanceRequest {
+  callsign: string;
+  type: ClearanceType;
+  value?: string; // heading in degrees, altitude in feet or speed in knots
+  runwayId?: string; // for LANDING and TAKEOFF
+}
+
+export interface ClearanceResult {
+  accepted: boolean;
+  reason?: string;
+}
