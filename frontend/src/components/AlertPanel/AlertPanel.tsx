@@ -1,14 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MutableRefObject } from 'react';
-import { alertLabel, callsignText, formatUtc, muteRemaining, newOpenAlerts, openCount, severity, sortAlerts } from './alertLogic';
+import {
+  alertLabel,
+  callsignText,
+  formatUtc,
+  isOpen,
+  muteRemaining,
+  newBeepAlerts,
+  openCount,
+  sortAlerts,
+  visibleAlerts,
+} from './alertLogic';
 import { buildCss } from './alertTheme';
-import type { AlertPanelProps } from './types';
+import type { Alert, AlertPanelProps } from './types';
 
 /** A short beep for a new alert. Sound is optional, so any error (for example no audio device) is ignored. */
-function playBeep(audio: MutableRefObject<AudioContext | null>) {
+function playBeep(audio: { current: AudioContext | null }) {
   try {
-    const ctx = audio.current ?? new AudioContext();
-    audio.current = ctx;
+    if (audio.current === null) audio.current = new AudioContext();
+    const ctx = audio.current;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.frequency.value = 880;
@@ -22,17 +31,25 @@ function playBeep(audio: MutableRefObject<AudioContext | null>) {
   }
 }
 
+/** Which of the three states an alert is in, for the styles. */
+function stateOf(a: Alert): 'open' | 'acked' | 'cleared' {
+  if (a.status === 'cleared') return 'cleared';
+  if (a.acknowledgedBy !== null) return 'acked';
+  return 'open';
+}
+
 export function AlertPanel({
   alerts,
   selectedCallsign = null,
   onSelect,
   onAcknowledge,
+  showCleared = false,
   muteSeconds = 60,
   sound = true,
   theme = 'night',
   className,
 }: AlertPanelProps) {
-  const sorted = useMemo(() => sortAlerts(alerts), [alerts]);
+  const shown = useMemo(() => sortAlerts(visibleAlerts(alerts, showCleared)), [alerts, showCleared]);
   const open = openCount(alerts);
 
   const [mutedUntil, setMutedUntil] = useState<number | null>(null);
@@ -53,15 +70,15 @@ export function AlertPanel({
     return () => clearInterval(timer);
   }, [mutedUntil]);
 
-  // Beep once when a new open alert appears. Alerts already there when the panel opens do not beep.
+  // Beep once when a new open red or amber alert arrives.
+  // Alerts that were already there when the panel opened do not beep.
   useEffect(() => {
     if (seen.current === null) {
       seen.current = new Set(alerts.map((a) => a.id));
       return;
     }
-    const known = seen.current;
-    const fresh = newOpenAlerts(known, alerts);
-    alerts.forEach((a) => known.add(a.id));
+    const fresh = newBeepAlerts(seen.current, alerts);
+    for (const a of alerts) seen.current.add(a.id);
     const muted = mutedUntil !== null && Date.now() < mutedUntil;
     if (fresh.length > 0 && sound && !muted) playBeep(audio);
   }, [alerts, sound, mutedUntil]);
@@ -81,26 +98,28 @@ export function AlertPanel({
       <style dangerouslySetInnerHTML={{ __html: buildCss(theme) }} />
       <div className="za-head">
         <span>Alerts</span>
-        <span className="za-count" data-open={open > 0}>{open} open</span>
+        <span className="za-count" data-open={open > 0} aria-live="polite">{open} open</span>
         <span className="za-spacer" />
-        <button type="button" className="za-mute" aria-pressed={remaining > 0} onClick={toggleMute}>
+        <button type="button" className="za-btn" aria-pressed={remaining > 0} onClick={toggleMute}>
           {remaining > 0 ? `Muted ${remaining}s` : 'Mute'}
         </button>
       </div>
 
-      {sorted.length === 0 ? (
-        <div className="za-empty">No alerts</div>
+      {shown.length === 0 ? (
+        <div className="za-empty">No active alerts</div>
       ) : (
         <ul className="za-list">
-          {sorted.map((a) => {
+          {shown.map((a) => {
             const first = a.callsigns[0];
             const selected = selectedCallsign !== null && a.callsigns.includes(selectedCallsign);
+            const state = stateOf(a);
             return (
-              <li key={a.id} className="za-alert" data-severity={severity(a.type)} data-ack={a.acknowledged === true}
-                data-selected={selected}>
+              <li key={a.id} className="za-alert" data-severity={a.severity} data-state={state}
+                data-open={isOpen(a)} data-selected={selected}>
                 <button type="button" className="za-main" disabled={!first} onClick={() => first && onSelect?.(first)}>
                   <span className="za-row">
                     <span className="za-type">{alertLabel(a.type)}</span>
+                    {a.confirmed ? null : <span className="za-tag" title="Not confirmed by the second check yet">UNCONFIRMED</span>}
                     <span className="za-spacer" />
                     <span className="za-muted">{formatUtc(a.raisedAt)}</span>
                   </span>
@@ -113,13 +132,16 @@ export function AlertPanel({
                     </span>
                   ) : null}
                 </button>
-                {a.acknowledged ? (
-                  <span className="za-acked">ACKED</span>
-                ) : (
+                {state === 'open' ? (
                   <button type="button" className="za-ack" aria-label={`Acknowledge ${alertLabel(a.type)} alert`}
                     onClick={() => onAcknowledge?.(a.id)}>
                     ACK
                   </button>
+                ) : (
+                  <span className="za-acked">
+                    <span>{state === 'cleared' ? 'CLEARED' : 'ACKED'}</span>
+                    {state === 'acked' && a.acknowledgedBy ? <span>{a.acknowledgedBy}</span> : null}
+                  </span>
                 )}
               </li>
             );

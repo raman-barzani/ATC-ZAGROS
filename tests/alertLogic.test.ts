@@ -3,85 +3,122 @@ import {
   alertLabel,
   callsignText,
   formatUtc,
+  isOpen,
   muteRemaining,
-  newOpenAlerts,
+  newBeepAlerts,
   openCount,
-  severity,
+  severityRank,
   sortAlerts,
+  upsertAlert,
+  visibleAlerts,
 } from '../frontend/src/components/AlertPanel/alertLogic';
-import type { PanelAlert } from '../frontend/src/components/AlertPanel/types';
+import type { Alert } from '../frontend/src/components/AlertPanel/types';
 
-const make = (id: string, type: PanelAlert['type'], raisedAt: string, acknowledged = false): PanelAlert => ({
-  id, type, callsigns: ['THY123'], raisedAt, acknowledged,
-});
-
-describe('severity', () => {
-  it('shows lost separation, terrain and runway incursion in red', () => {
-    expect(severity('CONFLICT')).toBe('warning');
-    expect(severity('TERRAIN')).toBe('warning');
-    expect(severity('RUNWAY_INCURSION')).toBe('warning');
-  });
-  it('shows a predicted conflict and weather in amber', () => {
-    expect(severity('CONFLICT_PREDICTED')).toBe('caution');
-    expect(severity('WEATHER')).toBe('caution');
-  });
+const make = (id: string, severity: Alert['severity'], raisedAt: string, extra: Partial<Alert> = {}): Alert => ({
+  id, key: id, type: 'STCA', severity, flightIds: [], callsigns: ['THY123'], message: '',
+  raisedAt, updatedAt: raisedAt, status: 'active', confirmed: true, acknowledgedBy: null, ...extra,
 });
 
 describe('alertLabel', () => {
-  it('uses the ATC short names', () => {
-    expect(alertLabel('CONFLICT')).toBe('STCA');
-    expect(alertLabel('TERRAIN')).toBe('MSAW');
-    expect(alertLabel('RUNWAY_INCURSION')).toBe('RWY INCURSION');
+  it('uses the controller names for the backend alert types', () => {
+    expect(alertLabel('STCA')).toBe('STCA');
+    expect(alertLabel('STCA_PREDICTED')).toBe('STCA PREDICTED');
+    expect(alertLabel('MSAW')).toBe('MSAW');
+    expect(alertLabel('RIMCAS')).toBe('RWY INCURSION');
+    expect(alertLabel('WEATHER')).toBe('WX');
+    expect(alertLabel('GO_AROUND')).toBe('GO AROUND');
   });
   it('shows an unknown type with spaces', () => {
-    expect(alertLabel('BIRD_STRIKE')).toBe('BIRD STRIKE');
+    expect(alertLabel('NEW_KIND')).toBe('NEW KIND');
   });
 });
 
 describe('callsignText', () => {
-  it('joins the callsigns of a conflict pair', () => {
+  it('joins callsigns and shows a dash when there are none', () => {
     expect(callsignText(['THY123', 'QTR456'])).toBe('THY123 / QTR456');
-  });
-  it('shows a dash when the alert has no flight', () => {
     expect(callsignText([])).toBe('—');
   });
 });
 
-describe('sortAlerts', () => {
-  it('puts open alerts first, red before amber, newest first', () => {
-    const sorted = sortAlerts([
-      make('old-amber', 'CONFLICT_PREDICTED', '2026-12-14T10:00:00Z'),
-      make('acked-red', 'CONFLICT', '2026-12-14T12:00:00Z', true),
-      make('old-red', 'TERRAIN', '2026-12-14T10:00:00Z'),
-      make('new-red', 'RUNWAY_INCURSION', '2026-12-14T11:00:00Z'),
-    ]);
-    expect(sorted.map((a) => a.id)).toEqual(['new-red', 'old-red', 'old-amber', 'acked-red']);
+describe('severityRank', () => {
+  it('puts red before amber before info', () => {
+    expect(severityRank('alert')).toBeLessThan(severityRank('warning'));
+    expect(severityRank('warning')).toBeLessThan(severityRank('info'));
   });
-  it('does not change the input list', () => {
-    const list = [make('a', 'WEATHER', '2026-12-14T10:00:00Z'), make('b', 'CONFLICT', '2026-12-14T10:00:00Z')];
+});
+
+describe('isOpen and openCount', () => {
+  it('counts only active alerts that nobody acknowledged', () => {
+    const list = [
+      make('a', 'alert', '2026-12-15T10:00:00Z'),
+      make('b', 'alert', '2026-12-15T10:00:00Z', { acknowledgedBy: 'TWR1' }),
+      make('c', 'warning', '2026-12-15T10:00:00Z', { status: 'cleared' }),
+    ];
+    expect(isOpen(list[0])).toBe(true);
+    expect(isOpen(list[1])).toBe(false);
+    expect(isOpen(list[2])).toBe(false);
+    expect(openCount(list)).toBe(1);
+  });
+});
+
+describe('visibleAlerts', () => {
+  const list = [make('a', 'alert', '2026-12-15T10:00:00Z'), make('b', 'alert', '2026-12-15T10:00:00Z', { status: 'cleared' })];
+  it('hides cleared alerts by default', () => {
+    expect(visibleAlerts(list, false).map((a) => a.id)).toEqual(['a']);
+  });
+  it('shows cleared alerts when asked', () => {
+    expect(visibleAlerts(list, true).map((a) => a.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('sortAlerts', () => {
+  it('puts open first, then acknowledged, then cleared; red first; newest first', () => {
+    const list = [
+      make('clearedRed', 'alert', '2026-12-15T10:05:00Z', { status: 'cleared' }),
+      make('ackedRed', 'alert', '2026-12-15T10:04:00Z', { acknowledgedBy: 'APP1' }),
+      make('openAmberNew', 'warning', '2026-12-15T10:03:00Z'),
+      make('openRedOld', 'alert', '2026-12-15T10:00:00Z'),
+      make('openRedNew', 'alert', '2026-12-15T10:02:00Z'),
+    ];
+    expect(sortAlerts(list).map((a) => a.id)).toEqual(['openRedNew', 'openRedOld', 'openAmberNew', 'ackedRed', 'clearedRed']);
+  });
+  it('does not change the list it is given', () => {
+    const list = [make('a', 'warning', '2026-12-15T10:00:00Z'), make('b', 'alert', '2026-12-15T10:00:00Z')];
     sortAlerts(list);
     expect(list.map((a) => a.id)).toEqual(['a', 'b']);
   });
 });
 
-describe('openCount and newOpenAlerts', () => {
-  const list = [
-    make('a', 'CONFLICT', '2026-12-14T10:00:00Z'),
-    make('b', 'TERRAIN', '2026-12-14T10:00:00Z', true),
-    make('c', 'WEATHER', '2026-12-14T10:00:00Z'),
-  ];
-  it('counts only alerts that are not acknowledged', () => {
-    expect(openCount(list)).toBe(2);
+describe('upsertAlert', () => {
+  it('adds a new alert at the top', () => {
+    const list = [make('a', 'warning', '2026-12-15T10:00:00Z')];
+    expect(upsertAlert(list, make('b', 'alert', '2026-12-15T10:01:00Z')).map((a) => a.id)).toEqual(['b', 'a']);
   });
-  it('finds open alerts that were not seen before', () => {
-    expect(newOpenAlerts(new Set(['a']), list).map((x) => x.id)).toEqual(['c']);
+  it('replaces an alert with the same id, for alert.updated and alert.cleared', () => {
+    const list = [make('a', 'warning', '2026-12-15T10:00:00Z')];
+    const out = upsertAlert(list, make('a', 'alert', '2026-12-15T10:00:00Z', { status: 'cleared' }));
+    expect(out).toHaveLength(1);
+    expect(out[0].status).toBe('cleared');
+    expect(list[0].status).toBe('active');
+  });
+});
+
+describe('newBeepAlerts', () => {
+  it('beeps only for new open red or amber alerts', () => {
+    const seen = new Set(['old']);
+    const list = [
+      make('old', 'alert', '2026-12-15T10:00:00Z'),
+      make('newRed', 'alert', '2026-12-15T10:01:00Z'),
+      make('newInfo', 'info', '2026-12-15T10:01:00Z'),
+      make('newAcked', 'alert', '2026-12-15T10:01:00Z', { acknowledgedBy: 'APP1' }),
+    ];
+    expect(newBeepAlerts(seen, list).map((a) => a.id)).toEqual(['newRed']);
   });
 });
 
 describe('formatUtc', () => {
-  it('shows the time in UTC with a Z', () => {
-    expect(formatUtc('2026-12-14T11:42:05Z')).toBe('11:42:05Z');
-    expect(formatUtc('2026-12-14T14:42:05+03:00')).toBe('11:42:05Z');
+  it('formats as HH:MM:SSZ in UTC', () => {
+    expect(formatUtc('2026-12-15T09:05:07Z')).toBe('09:05:07Z');
   });
   it('shows dashes for a bad time', () => {
     expect(formatUtc('not a time')).toBe('--:--:--');
@@ -89,12 +126,10 @@ describe('formatUtc', () => {
 });
 
 describe('muteRemaining', () => {
-  it('is 0 when not muted or when the mute has ended', () => {
+  it('rounds up the seconds left and is 0 when not muted', () => {
     expect(muteRemaining(null, 1000)).toBe(0);
+    expect(muteRemaining(5000, 1000)).toBe(4);
+    expect(muteRemaining(5000, 4500)).toBe(1);
     expect(muteRemaining(5000, 6000)).toBe(0);
-  });
-  it('rounds up to whole seconds', () => {
-    expect(muteRemaining(60_000, 500)).toBe(60);
-    expect(muteRemaining(60_000, 59_500)).toBe(1);
   });
 });

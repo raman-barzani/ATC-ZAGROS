@@ -1,77 +1,97 @@
 import { describe, expect, it } from 'vitest';
 import {
-  alertToLog,
+  addEntry,
   formatUtc,
-  kindLabel,
+  frequencyList,
   newestFirst,
   onlyCallsign,
+  onlyFrequency,
   searchByCallsign,
+  speakerLabel,
 } from '../frontend/src/components/RadioLog/logLogic';
-import type { LogEntry } from '../frontend/src/components/RadioLog/types';
+import type { RadioLogEntry } from '../frontend/src/components/RadioLog/types';
 
-const make = (id: string, time: string, callsign?: string, kind: LogEntry['kind'] = 'CLEARANCE'): LogEntry => ({
-  id, time, kind, callsign, text: 'TEST',
+const make = (id: string, time: string, callsign: string | null, frequency = '129.750',
+  speaker: RadioLogEntry['speaker'] = 'controller'): RadioLogEntry => ({
+  id, time, frequency, speaker, controllerId: speaker === 'controller' ? 'APP1' : null, callsign, text: 'test',
 });
 
-const LOG = [
-  make('1', '2026-12-14T11:00:00Z', 'THY123'),
-  make('2', '2026-12-14T11:05:00Z', 'QTR456'),
-  make('3', '2026-12-14T11:02:00Z', undefined, 'SYSTEM'),
-  make('4', '2026-12-14T11:10:00Z', 'THY123', 'READBACK'),
-];
-
-describe('searchByCallsign', () => {
-  it('finds a flight by part of its callsign, ignoring case and spaces', () => {
-    expect(searchByCallsign(LOG, 'thy 12').map((e) => e.id)).toEqual(['1', '4']);
-  });
-  it('returns every line for an empty search', () => {
-    expect(searchByCallsign(LOG, '  ')).toHaveLength(4);
-  });
-  it('does not match system lines that have no callsign', () => {
-    expect(searchByCallsign(LOG, 'SYS')).toEqual([]);
+describe('speakerLabel', () => {
+  it('tags controller, pilot and system lines', () => {
+    expect(speakerLabel('controller')).toBe('ATC');
+    expect(speakerLabel('pilot')).toBe('PLT');
+    expect(speakerLabel('system')).toBe('SYS');
   });
 });
 
 describe('newestFirst', () => {
-  it('puts the newest line first', () => {
-    expect(newestFirst(LOG).map((e) => e.id)).toEqual(['4', '2', '3', '1']);
+  it('puts the newest line first without changing the input', () => {
+    const list = [make('a', '2026-12-15T10:00:00Z', 'THY123'), make('b', '2026-12-15T10:05:00Z', 'THY123')];
+    expect(newestFirst(list).map((e) => e.id)).toEqual(['b', 'a']);
+    expect(list.map((e) => e.id)).toEqual(['a', 'b']);
   });
-  it('does not change the input list', () => {
-    newestFirst(LOG);
-    expect(LOG.map((e) => e.id)).toEqual(['1', '2', '3', '4']);
+});
+
+describe('searchByCallsign', () => {
+  const list = [
+    make('a', '2026-12-15T10:00:00Z', 'THY123'),
+    make('b', '2026-12-15T10:00:00Z', 'QTR456'),
+    make('c', '2026-12-15T10:00:00Z', null, '129.750', 'system'),
+  ];
+  it('finds part of a callsign, ignoring case and spaces', () => {
+    expect(searchByCallsign(list, 'thy 12').map((e) => e.id)).toEqual(['a']);
+  });
+  it('returns every line for an empty search', () => {
+    expect(searchByCallsign(list, '  ')).toHaveLength(3);
+  });
+  it('returns nothing when no callsign matches', () => {
+    expect(searchByCallsign(list, 'UAE88')).toEqual([]);
   });
 });
 
 describe('onlyCallsign', () => {
+  const list = [make('a', '2026-12-15T10:00:00Z', 'THY123'), make('b', '2026-12-15T10:00:00Z', 'QTR456')];
   it('keeps only the selected flight', () => {
-    expect(onlyCallsign(LOG, 'QTR456').map((e) => e.id)).toEqual(['2']);
+    expect(onlyCallsign(list, 'QTR456').map((e) => e.id)).toEqual(['b']);
   });
-  it('keeps everything when nothing is selected', () => {
-    expect(onlyCallsign(LOG, null)).toHaveLength(4);
-  });
-});
-
-describe('kindLabel and formatUtc', () => {
-  it('uses short tags', () => {
-    expect(kindLabel('CLEARANCE')).toBe('CLR');
-    expect(kindLabel('READBACK')).toBe('R/B');
-  });
-  it('shows UTC time', () => {
-    expect(formatUtc('2026-12-14T14:42:05+03:00')).toBe('11:42:05Z');
+  it('keeps everything when no flight is selected', () => {
+    expect(onlyCallsign(list, null)).toHaveLength(2);
   });
 });
 
-describe('alertToLog', () => {
-  it('writes one line per flight in a conflict', () => {
-    const lines = alertToLog({ id: 'a1', type: 'CONFLICT', callsigns: ['THY123', 'QTR456'], raisedAt: '2026-12-14T11:00:00Z' });
-    expect(lines.map((l) => l.callsign)).toEqual(['THY123', 'QTR456']);
-    expect(lines[0].kind).toBe('ALERT');
-    expect(lines[0].text).toBe('STCA THY123 / QTR456');
+describe('onlyFrequency and frequencyList', () => {
+  const list = [
+    make('a', '2026-12-15T10:00:00Z', 'THY123', '129.750'),
+    make('b', '2026-12-15T10:00:00Z', 'THY123', '128.800'),
+    make('c', '2026-12-15T10:00:00Z', 'QTR456', '129.750'),
+  ];
+  it('filters by frequency, and an empty frequency keeps everything', () => {
+    expect(onlyFrequency(list, '128.800').map((e) => e.id)).toEqual(['b']);
+    expect(onlyFrequency(list, '')).toHaveLength(3);
   });
-  it('writes one line with no callsign for weather', () => {
-    const lines = alertToLog({ id: 'w1', type: 'WEATHER', callsigns: [], raisedAt: '2026-12-14T11:00:00Z', message: 'CB 12 NM N' });
-    expect(lines).toHaveLength(1);
-    expect(lines[0].callsign).toBeUndefined();
-    expect(lines[0].text).toBe('WX — - CB 12 NM N');
+  it('lists each frequency once, lowest first', () => {
+    expect(frequencyList(list)).toEqual(['128.800', '129.750']);
+  });
+});
+
+describe('addEntry', () => {
+  it('adds a new line', () => {
+    const list = [make('a', '2026-12-15T10:00:00Z', 'THY123')];
+    expect(addEntry(list, make('b', '2026-12-15T10:01:00Z', 'THY123')).map((e) => e.id)).toEqual(['a', 'b']);
+  });
+  it('does not add the same line twice', () => {
+    const list = [make('a', '2026-12-15T10:00:00Z', 'THY123')];
+    expect(addEntry(list, make('a', '2026-12-15T10:00:00Z', 'THY123'))).toHaveLength(1);
+  });
+  it('keeps only the newest lines when the list is full', () => {
+    const list = [make('a', '2026-12-15T10:00:00Z', 'THY123'), make('b', '2026-12-15T10:01:00Z', 'THY123')];
+    expect(addEntry(list, make('c', '2026-12-15T10:02:00Z', 'THY123'), 2).map((e) => e.id)).toEqual(['b', 'c']);
+  });
+});
+
+describe('formatUtc', () => {
+  it('formats as HH:MM:SSZ in UTC, and dashes for a bad time', () => {
+    expect(formatUtc('2026-12-15T09:05:07Z')).toBe('09:05:07Z');
+    expect(formatUtc('nope')).toBe('--:--:--');
   });
 });

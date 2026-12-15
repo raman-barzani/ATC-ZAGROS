@@ -1,55 +1,99 @@
-import type { AlertType, PanelAlert } from './types';
+import type { Alert, AlertSeverity, AlertType } from './types';
 
-export type Severity = 'warning' | 'caution';
-
-/**
- * Red (warning) for a lost separation, terrain and runway incursion.
- * Amber (caution) for a predicted conflict and weather. Same rule as the radar scope (UC-02).
- */
-export function severity(type: AlertType): Severity {
-  return type === 'CONFLICT' || type === 'TERRAIN' || type === 'RUNWAY_INCURSION' ? 'warning' : 'caution';
-}
-
-const LABELS: Record<string, string> = {
-  CONFLICT_PREDICTED: 'STCA PREDICTED',
-  CONFLICT: 'STCA',
-  TERRAIN: 'MSAW',
-  RUNWAY_INCURSION: 'RWY INCURSION',
+// Short labels shown on each alert, using the names controllers use.
+const LABELS: Record<AlertType, string> = {
+  STCA: 'STCA',
+  STCA_PREDICTED: 'STCA PREDICTED',
+  MSAW: 'MSAW',
+  RIMCAS: 'RWY INCURSION',
   WEATHER: 'WX',
+  GO_AROUND: 'GO AROUND',
+  EMERGENCY: 'EMERGENCY',
+  SYSTEM: 'SYSTEM',
 };
 
-/** Short label shown on the alert. Unknown types are shown as their name with spaces. */
+/** Short label for an alert type. An unknown type is shown with spaces instead of underscores. */
 export function alertLabel(type: string): string {
-  return LABELS[type] ?? type.replace(/_/g, ' ');
+  const label = LABELS[type as AlertType];
+  if (label) return label;
+  return type.replace(/_/g, ' ');
 }
 
-/** "THY123 / QTR456". A weather alert with no flight shows a dash. */
+/** "THY123 / QTR456". An alert with no flight, such as weather, shows a dash. */
 export function callsignText(callsigns: string[]): string {
-  return callsigns.length > 0 ? callsigns.join(' / ') : '—';
+  if (callsigns.length === 0) return '—';
+  return callsigns.join(' / ');
 }
 
-function timeOf(alert: PanelAlert): number {
+/** The backend's severity as a number, so alerts can be sorted. Lower comes first. */
+export function severityRank(severity: AlertSeverity): number {
+  if (severity === 'alert') return 0; // red
+  if (severity === 'warning') return 1; // amber
+  return 2; // info
+}
+
+/** True when the alert is still active and nobody has acknowledged it yet. */
+export function isOpen(alert: Alert): boolean {
+  return alert.status === 'active' && alert.acknowledgedBy === null;
+}
+
+/** How many alerts are still open. */
+export function openCount(alerts: Alert[]): number {
+  let count = 0;
+  for (const a of alerts) {
+    if (isOpen(a)) count++;
+  }
+  return count;
+}
+
+/** The alerts to show: only active ones, unless cleared alerts are wanted too. */
+export function visibleAlerts(alerts: Alert[], showCleared: boolean): Alert[] {
+  if (showCleared) return alerts;
+  return alerts.filter((a) => a.status === 'active');
+}
+
+function timeOf(alert: Alert): number {
   const t = Date.parse(alert.raisedAt);
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** Open alerts first, red before amber, newest first. Does not change the input list. */
-export function sortAlerts(alerts: PanelAlert[]): PanelAlert[] {
-  const rank = (a: PanelAlert) => (a.acknowledged ? 2 : 0) + (severity(a.type) === 'warning' ? 0 : 1);
-  return [...alerts].sort((a, b) => rank(a) - rank(b) || timeOf(b) - timeOf(a));
+/**
+ * Order for the panel: open alerts first, then acknowledged, then cleared.
+ * Inside each group red comes before amber before info, and the newest comes first.
+ * Does not change the list it is given.
+ */
+export function sortAlerts(alerts: Alert[]): Alert[] {
+  const group = (a: Alert) => {
+    if (a.status === 'cleared') return 2;
+    if (a.acknowledgedBy !== null) return 1;
+    return 0;
+  };
+  return [...alerts].sort(
+    (a, b) =>
+      group(a) - group(b) ||
+      severityRank(a.severity) - severityRank(b.severity) ||
+      timeOf(b) - timeOf(a),
+  );
 }
 
-/** How many alerts are still open (not acknowledged). */
-export function openCount(alerts: PanelAlert[]): number {
-  return alerts.filter((a) => !a.acknowledged).length;
+/**
+ * Adds an alert from a socket event to the list, or replaces the one with the same id.
+ * Use it for alert.raised, alert.updated and alert.cleared.
+ */
+export function upsertAlert(alerts: Alert[], incoming: Alert): Alert[] {
+  const index = alerts.findIndex((a) => a.id === incoming.id);
+  if (index === -1) return [incoming, ...alerts];
+  const copy = [...alerts];
+  copy[index] = incoming;
+  return copy;
 }
 
-/** Open alerts whose id is not in `seen`. Used to beep only for new alerts. */
-export function newOpenAlerts(seen: Set<string>, alerts: PanelAlert[]): PanelAlert[] {
-  return alerts.filter((a) => !a.acknowledged && !seen.has(a.id));
+/** Open red or amber alerts whose id is not in `seen`. Used to beep only once for each new alert. */
+export function newBeepAlerts(seen: Set<string>, alerts: Alert[]): Alert[] {
+  return alerts.filter((a) => isOpen(a) && a.severity !== 'info' && !seen.has(a.id));
 }
 
-/** UTC time as HH:MM:SSZ, the format used in the audit log. */
+/** UTC time as HH:MM:SSZ, the format used in the radio log and audit log. */
 export function formatUtc(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--:--';
