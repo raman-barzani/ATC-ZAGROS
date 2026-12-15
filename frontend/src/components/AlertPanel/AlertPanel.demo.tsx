@@ -16,7 +16,7 @@ function demoAlert(id: string, type: Alert['type'], severity: Alert['severity'],
 const ALERTS: Alert[] = [
   demoAlert('a1', 'STCA_PREDICTED', 'warning', ['THY123', 'QTR456'], '2.4 NM / 600 FT in 75 s', '2026-12-15T11:42:05Z'),
   demoAlert('a2', 'MSAW', 'alert', ['IAW301'], 'Below minimum safe altitude', '2026-12-15T11:41:30Z'),
-  demoAlert('a3', 'RIMCAS', 'alert', ['DOLE787'], 'RWY 18 occupied, landing clearance active', '2026-12-15T11:40:12Z'),
+  demoAlert('a3', 'RIMCAS', 'alert', ['ZAGROS'], 'RWY 18 occupied, landing clearance active', '2026-12-15T11:40:12Z'),
   { ...demoAlert('a4', 'WEATHER', 'warning', [], 'Thunderstorm cell 12 NM north', '2026-12-15T11:35:00Z'),
     acknowledgedBy: 'APP1' },
 ];
