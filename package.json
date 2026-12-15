@@ -4,16 +4,19 @@
   "private": true,
   "description": "ZAGROS - training ATC simulator for Erbil (ORER)",
   "workspaces": [
-    "backend"
+    "backend",
+    "frontend"
   ],
   "scripts": {
     "dev": "npm run dev -w backend",
+    "dev:frontend": "npm run dev -w frontend",
     "build": "npm run build -w backend",
     "start": "npm run start -w backend",
     "typecheck": "npm run typecheck -w backend",
     "test": "vitest run",
     "test:watch": "vitest",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "build:frontend": "npm run build -w frontend"
   },
   "devDependencies": {
     "@types/supertest": "^6.0.2",

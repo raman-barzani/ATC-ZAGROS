@@ -19,6 +19,15 @@ npm test               # all tests
 npm run coverage       # with the 80 % alert-engine threshold (NFR-07)
 ```
 
+Frontend (controller workstation), in a second terminal:
+
+```bash
+npm run dev:frontend   # http://localhost:5173 — log in as tower / approach / ground with zagros123
+```
+
+The frontend talks to `http://localhost:4000` by default. To point it somewhere else,
+copy `frontend/.env.example` to `frontend/.env` and change `VITE_API_URL`.
+
 Try it:
 
 ```bash
