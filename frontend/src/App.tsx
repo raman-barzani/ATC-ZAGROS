@@ -1,6 +1,8 @@
 // The controller workstation: connects the UI components to the backend.
 //
-//   RadarScope   <- snapshot.flights, snapshot.alerts   (live over Socket.IO, 1 Hz)
+//   AirportMap   <- the whole snapshot (live over Socket.IO, 1 Hz), with the
+//                   QuickCommands card beside the selected aircraft -> POST /clearances
+//   RadarScope   <- snapshot.flights, snapshot.alerts   (classic scope view)
 //   FlightStrips <- snapshot.flights
 //   AlertPanel   <- snapshot.alerts                     -> POST /alerts/:id/ack
 //   RadioLog     <- GET /radio + radio.message events
@@ -10,8 +12,10 @@
 // One selected callsign is shared by all panels, so clicking a flight anywhere
 // selects it everywhere.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RadarScope } from './components/RadarScope';
+import { AirportMap } from './components/AirportMap/AirportMap';
+import { QuickCommands } from './components/QuickCommands/QuickCommands';
 import { FlightStrips } from './components/FlightStrips';
 import { AlertPanel } from './components/AlertPanel';
 import { RadioLog } from './components/RadioLog';
@@ -34,6 +38,9 @@ export function App() {
   const z = useZagros();
   const [selected, setSelected] = useState<string | null>(null);
   const [theme, setTheme] = useState<'night' | 'day'>('night');
+  const [view, setView] = useState<'map' | 'scope'>('map');
+  const [toasts, setToasts] = useState<Array<{ id: number; text: string; sub: string }>>([]);
+  const seen = useRef<Set<string> | null>(null);
 
   const flights = z.snapshot?.flights ?? [];
   const alerts = z.snapshot?.alerts ?? [];
@@ -48,6 +55,22 @@ export function App() {
     () => alerts.filter((a) => a.status === 'active').flatMap((a) => a.callsigns),
     [alerts],
   );
+
+  // "Entering your zone" toast for VIP traffic (the DOLE787 scenario).
+  useEffect(() => {
+    if (!flights.length) return;
+    const names = new Set(flights.map((f) => f.callsign));
+    if (seen.current) {
+      for (const f of flights) {
+        if (seen.current.has(f.callsign) || !f.callsign.startsWith('DOLE')) continue;
+        const id = Date.now() + Math.random();
+        const type = f.plan?.aircraftType === 'B788' ? 'Boeing 787 Dreamliner' : f.plan?.aircraftType ?? '';
+        setToasts((t) => [{ id, text: `★ ${f.callsign} is entering your zone`, sub: `${type} · ${f.plan?.origin ?? ''} → Erbil · squawk ${f.squawk}` }, ...t].slice(0, 3));
+        setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 9000);
+      }
+    }
+    seen.current = names;
+  }, [flights]);
 
   if (!z.user) return <Login onLogin={z.login} error={z.error} />;
 
@@ -73,17 +96,52 @@ export function App() {
 
       <main className="grid">
         <section className="scope">
-          <RadarScope
-            tracks={tracks}
-            airport={scopeAirport(z.snapshot)}
-            alerts={scopeAlerts}
-            selectedCallsign={selected}
-            onSelect={setSelected}
-            theme={theme}
-          />
-          <button className="theme-toggle" onClick={() => setTheme(theme === 'night' ? 'day' : 'night')}>
-            {theme === 'night' ? 'Day' : 'Night'}
-          </button>
+          {view === 'map' ? (
+            <AirportMap
+              snapshot={z.snapshot}
+              selected={selected}
+              onSelect={setSelected}
+              theme={theme}
+              card={
+                selectedFlight && (
+                  <QuickCommands
+                    flight={selectedFlight}
+                    role={role}
+                    activeRunway={activeRunway}
+                    onSend={z.send}
+                    onClose={() => setSelected(null)}
+                  />
+                )
+              }
+            >
+              <div className="seg">
+                <button onClick={() => setView('scope')}>Radar scope</button>
+                <button onClick={() => setTheme(theme === 'night' ? 'day' : 'night')}>{theme === 'night' ? '☀ Day' : '☾ Night'}</button>
+              </div>
+            </AirportMap>
+          ) : (
+            <>
+              <RadarScope
+                tracks={tracks}
+                airport={scopeAirport(z.snapshot)}
+                alerts={scopeAlerts}
+                selectedCallsign={selected}
+                onSelect={setSelected}
+                theme={theme}
+              />
+              <div className="map-tools">
+                <div className="seg">
+                  <button onClick={() => setView('map')}>Map view</button>
+                  <button onClick={() => setTheme(theme === 'night' ? 'day' : 'night')}>{theme === 'night' ? '☀ Day' : '☾ Night'}</button>
+                </div>
+              </div>
+            </>
+          )}
+          <div className="toasts">
+            {toasts.map((t) => (
+              <div key={t.id} className="toast vip">{t.text}<small>{t.sub}</small></div>
+            ))}
+          </div>
         </section>
 
         <aside className="side">

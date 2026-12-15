@@ -26,7 +26,10 @@ export function SimBar(p: Props) {
 
   return (
     <header className="simbar">
-      <strong className="brand">ZAGROS</strong>
+      <div className="brand">
+        <strong>ZAG<span>ROS</span></strong>
+        <small>Erbil ORER · ATC training</small>
+      </div>
       <span className="chip"><b>UTC</b> {time}</span>
       <span className="chip"><b>RWY</b> {s?.recommendedRunway.runway ?? '—'}</span>
       <span className="chip"><b>WIND</b> {wind}</span>

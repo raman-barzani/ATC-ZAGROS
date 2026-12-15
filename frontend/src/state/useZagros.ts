@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, createZagrosApi } from '../api/client';
-import type { RadioLogEntry, Role, Snapshot } from '../../../shared/apiTypes';
+import type { ClearanceRequest as ApiClearanceRequest, RadioLogEntry, Role, Snapshot } from '../../../shared/apiTypes';
 import type { ClearanceRequest as UiClearanceRequest, ClearanceResult } from '../../../shared/types';
 import { addEntry } from '../components/RadioLog';
 import { toApiClearance } from './adapters';
@@ -82,6 +82,19 @@ export function useZagros() {
     [api],
   );
 
+  /** Sends a backend clearance as-is (used by the quick-command card on the map). */
+  const send = useCallback(
+    async (req: ApiClearanceRequest): Promise<ClearanceResult> => {
+      try {
+        await api.clearance(req);
+        return { accepted: true };
+      } catch (e) {
+        return { accepted: false, reason: message(e) };
+      }
+    },
+    [api],
+  );
+
   /** Runs any backend call and shows its error in the top bar instead of crashing. */
   const run = useCallback(async (fn: () => Promise<unknown>) => {
     try {
@@ -92,5 +105,5 @@ export function useZagros() {
     }
   }, []);
 
-  return { api, user, snapshot, radio, error, live, login, logout, issue, run, setError };
+  return { api, user, snapshot, radio, error, live, login, logout, issue, send, run, setError };
 }

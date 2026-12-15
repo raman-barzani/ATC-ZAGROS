@@ -24,7 +24,7 @@ export function Login({ onLogin, error }: Props) {
   return (
     <div className="login">
       <form className="login-card" onSubmit={submit}>
-        <h1>ZAGROS</h1>
+        <h1>ZAG<span>ROS</span></h1>
         <p className="muted">Erbil Terminal Control · ORER · training system</p>
         <label>
           Position
@@ -43,6 +43,7 @@ export function Login({ onLogin, error }: Props) {
           <input id="otp" inputMode="numeric" value={otp} onChange={(e) => setOtp(e.target.value)} />
         </label>
         {error && <p className="error">{error}</p>}
+        {busy && <p className="muted small">The first sign-in can take up to a minute while the server wakes up.</p>}
         <button type="submit" disabled={busy || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
     </div>
